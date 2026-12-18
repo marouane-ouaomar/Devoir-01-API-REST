@@ -1,0 +1,5 @@
+services:
+  api:
+    image: ghcr.io/marouane-ouaomar/devoir-01-api-rest:${IMAGE_TAG:-local}
+    ports:
+      - "8081:8081"
