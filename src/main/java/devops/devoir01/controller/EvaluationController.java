@@ -1,124 +1,149 @@
 package devops.devoir01.controller;
 
-import devops.devoir01.dao.*;
 import devops.devoir01.model.*;
+import devops.devoir01.service.EvaluationService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
 import java.util.Map;
-import java.util.Set;
 
 import static devops.devoir01.controller.ApiErrors.*;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+
+@Tag(name = "Évaluations", description = "Gestion des évaluations des modèles ML")
 @RestController
+@CrossOrigin(origins = "http://localhost:5173")
+@RequestMapping(value = {"", "/v1"}, version = "1")
 public class EvaluationController {
 
-    private final EvaluationDao evaluationDao;
-    private final ModelDao modelDao;
-    private final UserDao userDao;
+    private final EvaluationService evaluationService;
 
-    public EvaluationController(EvaluationDao evaluationDao, ModelDao modelDao, UserDao userDao) {
-        this.evaluationDao = evaluationDao;
-        this.modelDao = modelDao;
-        this.userDao = userDao;
+    public EvaluationController(EvaluationService evaluationService) {
+        this.evaluationService = evaluationService;
     }
-
-    private PageRequest pagination(int page, int limit) {
-        return PageRequest.of(page, limit, Sort.by("publishDate").descending());
-    }
+    @Operation(
+            summary = "Lister les évaluations",
+            description = """
+                Retourne la liste paginée des évaluations triées
+                par date de création décroissante.
+                Permet de filtrer les résultats par métrique.
+                """,
+            parameters = {
+                    @Parameter(name = "page", description = "Numéro de page à partir de 0"),
+                    @Parameter(name = "limit", description = "Nombre de résultats par page"),
+                    @Parameter(name = "metric", description = "Filtrage par métrique", example = "accuracy")
+            }
+    )
+    @ApiResponse(responseCode = "200", description = "Liste des évaluations")
+    @ApiResponse(responseCode = "400", description = "Paramètres de pagination invalides")
 
     @GetMapping("/evaluation")
     public ResponseEntity<?> list(
-        @RequestParam(name = "page", defaultValue = "0") int page,
-        @RequestParam(name = "limit", defaultValue = "10") int limit) {
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int limit,
+            @RequestParam(defaultValue = "") String metric) {
 
         if (invalidPage(page, limit)) return params();
 
-        Page<EvaluationResponse> result = evaluationDao
-            .findAll(pagination(page, limit))
-            .map(EvaluationResponse::from);
-
-        return ResponseEntity.ok(ListResponse.from(result));
+        return ResponseEntity.ok(
+                evaluationService.list(page, limit, metric)
+        );
     }
 
+    @Operation(
+            summary = "Lister les évaluations d'un modèle",
+            description = "Retourne les évaluations d'un modèle triées par date de création décroissante avec pagination."
+    )
+    @ApiResponse(responseCode = "200", description = "Liste des évaluations du modèle")
+    @ApiResponse(responseCode = "400", description = "Paramètres invalides")
+    @ApiResponse(responseCode = "404", description = "Modèle introuvable")
     @GetMapping("/model/{id}/evaluation")
     public ResponseEntity<?> byModel(
-        @PathVariable("id") String id,
-        @RequestParam(name = "page", defaultValue = "0") int page,
-        @RequestParam(name = "limit", defaultValue = "10") int limit) {
+            @PathVariable String id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int limit) {
 
         if (!validId(id) || invalidPage(page, limit)) return params();
-        String modelId = normalizedId(id);
 
-        if (!modelDao.existsById(modelId)) return notFound();
+        ListResponse<EvaluationResponse> evaluations =
+                evaluationService.byModel(normalizedId(id), page, limit);
 
-        Page<EvaluationResponse> result = evaluationDao
-            .findByModel_Id(modelId, pagination(page, limit))
-            .map(EvaluationResponse::from);
+        if (evaluations == null) return notFound();
 
-        return ResponseEntity.ok(ListResponse.from(result));
+        return ResponseEntity.ok(evaluations);
     }
 
+    @Operation(
+            summary = "Lister les évaluations d'un utilisateur",
+            description = "Retourne les évaluations publiées par un utilisateur avec pagination et tri par date décroissante."
+    )
+    @ApiResponse(responseCode = "200", description = "Liste des évaluations de l'utilisateur")
+    @ApiResponse(responseCode = "400", description = "Paramètres invalides")
+    @ApiResponse(responseCode = "404", description = "Utilisateur introuvable")
     @GetMapping("/user/{id}/evaluation")
     public ResponseEntity<?> byUser(
-        @PathVariable("id") String id,
-        @RequestParam(name = "page", defaultValue = "0") int page,
-        @RequestParam(name = "limit", defaultValue = "10") int limit) {
+            @PathVariable String id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int limit) {
 
         if (!validId(id) || invalidPage(page, limit)) return params();
-        String userId = normalizedId(id);
 
-        if (!userDao.existsById(userId)) return notFound();
+        ListResponse<EvaluationResponse> evaluations =
+                evaluationService.byUser(normalizedId(id), page, limit);
 
-        Page<EvaluationResponse> result = evaluationDao
-            .findByAuthor_Id(userId, pagination(page, limit))
-            .map(EvaluationResponse::from);
+        if (evaluations == null) return notFound();
 
-        return ResponseEntity.ok(ListResponse.from(result));
+        return ResponseEntity.ok(evaluations);
     }
+    @Operation(
+            summary = "Créer une évaluation",
+            description = """
+                Crée une évaluation pour un modèle ML.
+                Les champs author, model, metric et value sont obligatoires.
+                Les métriques acceptées sont accuracy, f1, auc, rmse et mae.
+                Pour accuracy, f1 et auc, la valeur doit être comprise entre 0 et 1.
+                Pour rmse et mae, la valeur doit être positive ou nulle.
+                """
+    )
+    @ApiResponse(responseCode = "201", description = "Évaluation créée avec succès")
+    @ApiResponse(responseCode = "400", description = "Données invalides, auteur ou modèle inexistant")
 
     @PostMapping("/evaluation")
-    public ResponseEntity<?> create(@Valid @RequestBody EvaluationCreate request) {
-        if (!validId(request.author()) || !validId(request.model())) return body();
+    public ResponseEntity<?> create(
+            @Valid @RequestBody EvaluationCreate request) {
 
-        double value = request.value();
-
-        if (!Double.isFinite(value) || value < 0) return body();
-
-        if (Set.of("accuracy", "f1", "auc").contains(request.metric()) && value > 1) {
+        if (!validId(request.author()) || !validId(request.model()))
             return body();
-        }
 
-        UserFull author = userDao.findById(normalizedId(request.author())).orElse(null);
-        Model model = modelDao.findById(normalizedId(request.model())).orElse(null);
+        EvaluationResponse evaluation = evaluationService.create(request);
 
-        if (author == null || model == null) return body();
+        if (evaluation == null) return body();
 
-        Evaluation evaluation = new Evaluation();
-        evaluation.setMetric(request.metric());
-        evaluation.setValue(value);
-        evaluation.setDatasetName(request.datasetName());
-        evaluation.setComment(request.comment());
-        evaluation.setAuthor(author);
-        evaluation.setModel(model);
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-            .body(EvaluationResponse.from(evaluationDao.save(evaluation)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(evaluation);
     }
 
+    @Operation(
+            summary = "Supprimer une évaluation",
+            description = "Supprime une évaluation à partir de son identifiant et retourne l'identifiant supprimé."
+    )
+    @ApiResponse(responseCode = "200", description = "Évaluation supprimée avec succès")
+    @ApiResponse(responseCode = "400", description = "Identifiant invalide")
+    @ApiResponse(responseCode = "404", description = "Évaluation introuvable")
+
     @DeleteMapping("/evaluation/{id}")
-    public ResponseEntity<?> delete(@PathVariable("id") String id) {
+    public ResponseEntity<?> delete(@PathVariable String id) {
+
         if (!validId(id)) return params();
 
-        Evaluation evaluation = evaluationDao.findById(normalizedId(id)).orElse(null);
-        if (evaluation == null) return notFound();
+        String evaluationId = evaluationService.delete(normalizedId(id));
 
-        String evaluationId = evaluation.getId();
-        evaluationDao.delete(evaluation);
+        if (evaluationId == null) return notFound();
 
         return ResponseEntity.ok(Map.of("id", evaluationId));
     }

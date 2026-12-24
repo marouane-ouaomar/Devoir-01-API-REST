@@ -11,9 +11,13 @@ public interface EvaluationDao extends JpaRepository<Evaluation, String> {
 
     Page<Evaluation> findByAuthor_Id(String authorId, Pageable pageable);
 
+    Page<Evaluation> findByMetric(String metric, Pageable pageable);
+
     void deleteByAuthor_Id(String authorId);
 
     void deleteByModel_Owner_Id(String ownerId);
 
     void deleteByModel_Id(String modelId);
+
+
 }

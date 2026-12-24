@@ -14,12 +14,31 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import java.util.Locale;
 import java.util.Map;
+import org.springframework.web.accept.InvalidApiVersionException;
+import org.springframework.context.i18n.LocaleContextHolder;
+import java.util.ResourceBundle;
 
 @RestControllerAdvice
 public class ApiErrors {
 
     static ResponseEntity<Map<String, String>> error(HttpStatus status, String code) {
-        return ResponseEntity.status(status).body(Map.of("error", code));
+
+        Locale locale = LocaleContextHolder.getLocale();
+
+        if (!locale.getLanguage().equals("fr"))
+            locale = Locale.ENGLISH;
+        else
+            locale = Locale.FRENCH;
+
+        ResourceBundle messages = ResourceBundle.getBundle("messages", locale);
+
+        return ResponseEntity.status(status)
+                .header("Content-Language", locale.getLanguage())
+                .varyBy("Accept-Language")
+                .body(Map.of(
+                        "error", code,
+                        "message", messages.getString(code)
+                ));
     }
 
     static ResponseEntity<Map<String, String>> params() {
@@ -85,5 +104,12 @@ public class ApiErrors {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> serverError(Exception exception) {
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR");
+    }
+
+    @ExceptionHandler(InvalidApiVersionException.class)
+    public ResponseEntity<Map<String, String>> invalidVersion(
+            InvalidApiVersionException exception) {
+
+        return error(HttpStatus.BAD_REQUEST, "INVALID_API_VERSION");
     }
 }

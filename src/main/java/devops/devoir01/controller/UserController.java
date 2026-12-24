@@ -1,33 +1,37 @@
 package devops.devoir01.controller;
 
-import devops.devoir01.dao.*;
 import devops.devoir01.model.*;
+import devops.devoir01.service.UserService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import java.time.LocalDate;
+
 import java.util.Map;
 
 import static devops.devoir01.controller.ApiErrors.*;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
+@Tag(name = "Utilisateurs", description = "Gestion des utilisateurs")
 @RestController
-@RequestMapping("/user")
+@CrossOrigin(origins = "http://localhost:5173")
+@RequestMapping(value = {"/user", "/v1/user"}, version = "1")
 public class UserController {
 
-    private final UserDao userDao;
-    private final ModelDao modelDao;
-    private final EvaluationDao evaluationDao;
+    private final UserService userService;
 
-    public UserController(UserDao userDao, ModelDao modelDao, EvaluationDao evaluationDao) {
-        this.userDao = userDao;
-        this.modelDao = modelDao;
-        this.evaluationDao = evaluationDao;
+    public UserController(UserService userService) {
+        this.userService = userService;
     }
+
+    @Operation(
+            summary = "Lister les utilisateurs",
+            description = "Retourne la liste paginée des utilisateurs triés par date d'inscription décroissante."
+    )
+    @ApiResponse(responseCode = "200", description = "Liste des utilisateurs")
+    @ApiResponse(responseCode = "400", description = "Paramètres de pagination invalides")
 
     @GetMapping
     public ResponseEntity<?> list(
@@ -36,41 +40,51 @@ public class UserController {
 
         if (invalidPage(page, limit)) return params();
 
-        Page<UserPreview> result = userDao.findAll(
-                PageRequest.of(page, limit, Sort.by("registerDate").descending())
-        ).map(UserPreview::from);
-
-        return ResponseEntity.ok(ListResponse.from(result));
+        return ResponseEntity.ok(userService.list(page, limit));
     }
 
+
+    @Operation(
+            summary = "Consulter un utilisateur",
+            description = "Retourne les informations complètes d'un utilisateur à partir de son identifiant."
+    )
+    @ApiResponse(responseCode = "200", description = "Utilisateur trouvé")
+    @ApiResponse(responseCode = "400", description = "Identifiant invalide")
+    @ApiResponse(responseCode = "404", description = "Utilisateur introuvable")
     @GetMapping("/{id}")
     public ResponseEntity<?> get(@PathVariable("id") String id) {
+
         if (!validId(id)) return params();
 
-        UserFull user = userDao.findById(normalizedId(id)).orElse(null);
+        UserFull user = userService.get(normalizedId(id));
+
         if (user == null) return notFound();
 
         return ResponseEntity.ok(user);
     }
+    @Operation(
+            summary = "Créer un utilisateur",
+            description = "Crée un utilisateur. Les champs firstName, lastName et email sont obligatoires."
+    )
+    @ApiResponse(responseCode = "201", description = "Utilisateur créé avec succès")
+    @ApiResponse(responseCode = "400", description = "Données invalides")
 
     @PostMapping
     public ResponseEntity<?> create(@Valid @RequestBody UserCreate request) {
-        if (request.dateOfBirth() != null &&
-                request.dateOfBirth().isBefore(LocalDate.of(1900, 1, 1))) return body();
 
-        UserFull user = new UserFull();
-        user.setTitle(request.title() == null ? "" : request.title());
-        user.setFirstName(request.firstName());
-        user.setLastName(request.lastName());
-        user.setEmail(request.email());
-        user.setOrganization(request.organization());
-        user.setDateOfBirth(request.dateOfBirth());
-        user.setPhone(request.phone());
-        user.setPicture(request.picture());
-        user.setLocation(request.location());
+        if (userService.invalidBirthDate(request.dateOfBirth()))
+            return body();
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(userDao.save(user));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(userService.create(request));
     }
+    @Operation(
+            summary = "Modifier un utilisateur",
+            description = "Modifie uniquement les champs envoyés. La modification de l'adresse email est interdite."
+    )
+    @ApiResponse(responseCode = "200", description = "Utilisateur modifié avec succès")
+    @ApiResponse(responseCode = "400", description = "Données invalides")
+    @ApiResponse(responseCode = "404", description = "Utilisateur introuvable")
 
     @PatchMapping("/{id}")
     public ResponseEntity<?> update(
@@ -78,56 +92,33 @@ public class UserController {
             @Valid @RequestBody UserUpdate request) {
 
         if (!validId(id)) return params();
-        if (request.dateOfBirth() != null &&
-                request.dateOfBirth().isBefore(LocalDate.of(1900, 1, 1))) return body();
 
-        UserFull user = userDao.findById(normalizedId(id)).orElse(null);
+        if (userService.invalidBirthDate(request.dateOfBirth()))
+            return body();
+
+        UserFull user = userService.update(normalizedId(id), request);
+
         if (user == null) return notFound();
 
-        if (request.title() != null) user.setTitle(request.title());
-        if (request.firstName() != null) user.setFirstName(request.firstName());
-        if (request.lastName() != null) user.setLastName(request.lastName());
-        if (request.organization() != null) user.setOrganization(request.organization());
-        if (request.dateOfBirth() != null) user.setDateOfBirth(request.dateOfBirth());
-        if (request.phone() != null) user.setPhone(request.phone());
-        if (request.picture() != null) user.setPicture(request.picture());
-
-        if (request.location() != null) {
-            Location current = user.getLocation();
-            Location changes = request.location();
-            if (current == null) current = new Location();
-
-            if (changes.getStreet() != null) current.setStreet(changes.getStreet());
-            if (changes.getCity() != null) current.setCity(changes.getCity());
-            if (changes.getState() != null) current.setState(changes.getState());
-            if (changes.getCountry() != null) current.setCountry(changes.getCountry());
-            if (changes.getTimezone() != null) current.setTimezone(changes.getTimezone());
-
-            user.setLocation(current);
-        }
-
-        return ResponseEntity.ok(userDao.save(user));
+        return ResponseEntity.ok(user);
     }
 
+    @Operation(
+            summary = "Supprimer un utilisateur",
+            description = "Supprime l'utilisateur, ses modèles, ses évaluations et les évaluations associées à ses modèles. Retourne son identifiant."
+    )
+    @ApiResponse(responseCode = "200", description = "Utilisateur supprimé avec succès")
+    @ApiResponse(responseCode = "400", description = "Identifiant invalide")
+    @ApiResponse(responseCode = "404", description = "Utilisateur introuvable")
+
     @DeleteMapping("/{id}")
-    @Transactional
     public ResponseEntity<?> delete(@PathVariable("id") String id) {
+
         if (!validId(id)) return params();
 
-        UserFull user = userDao.findById(normalizedId(id)).orElse(null);
-        if (user == null) return notFound();
+        String userId = userService.delete(normalizedId(id));
 
-        String userId = user.getId();
-
-        // Remove dependent evaluations before models and users.
-        evaluationDao.deleteByAuthor_Id(userId);
-        evaluationDao.deleteByModel_Owner_Id(userId);
-        evaluationDao.flush();
-
-        modelDao.deleteByOwner_Id(userId);
-        modelDao.flush();
-
-        userDao.delete(user);
+        if (userId == null) return notFound();
 
         return ResponseEntity.ok(Map.of("id", userId));
     }
