@@ -13,7 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 import java.util.Map;
 
-import static devops.devoir01.controller.ApiErrors.*;
+import static devops.devoir01.error.ApiErrors.*;
 
 @Tag(name = "Modèles ML et Tags", description = "Gestion des modèles de Machine Learning et des tags")
 @RestController
